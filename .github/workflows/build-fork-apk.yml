@@ -6,6 +6,9 @@ on:
     branches:
       - fix/mouse-wheel-scroll
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -52,9 +55,42 @@ jobs:
       - name: Build Modern Debug APK
         run: ./gradlew :app:assembleModernDebug --no-daemon --stacktrace
 
-      - name: Upload APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: gamenative-modern-debug-scroll-fix
-          path: app/build/outputs/apk/modern/debug/*.apk
-          if-no-files-found: error
+      - name: Rename APK
+        id: apk
+        run: |
+          SRC=$(ls app/build/outputs/apk/modern/debug/*.apk | head -n 1)
+          DEST="gamenative-scroll-fix-mcp-debug.apk"
+          cp "$SRC" "$DEST"
+          echo "path=$DEST" >> "$GITHUB_OUTPUT"
+          echo "sha256=$(sha256sum "$DEST" | awk '{print $1}')" >> "$GITHUB_OUTPUT"
+          ls -lh "$DEST"
+
+      - name: Publish direct APK to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="scroll-fix-mcp-latest"
+          gh release delete "$TAG" --yes --cleanup-tag || true
+          gh release create "$TAG" "${{ steps.apk.outputs.path }}"             --target "${{ github.sha }}"             --title "GameNative Modern Debug (Scroll Fix + Embedded MCP)"             --notes "Built from commit ${{ github.sha }}. SHA-256: \`${{ steps.apk.outputs.sha256 }}\`"             --prerelease
+          REL_URL="https://github.com/${{ github.repository }}/releases/download/${TAG}/${{ steps.apk.outputs.path }}"
+          echo "RELEASE_APK_URL=$REL_URL" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload mirror to Litterbox (72h)
+        continue-on-error: true
+        run: |
+          MIRROR=$(curl -fsSL --retry 2 --max-time 300             -F "reqtype=fileupload"             -F "time=72h"             -F "fileToUpload=@${{ steps.apk.outputs.path }}"             https://litterbox.catbox.moe/resources/internals/api.php || true)
+          echo "LITTERBOX_URL=$MIRROR" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Litterbox: $MIRROR"
+
+      - name: Upload mirror to Pixeldrain/Gofile (best effort)
+        continue-on-error: true
+        run: |
+          SERVER=$(curl -fsSL --max-time 20 https://api.gofile.io/servers | jq -r '.data.servers[0].name // empty' || true)
+          if [ -n "$SERVER" ]; then
+            RESP=$(curl -fsSL --retry 2 --max-time 300 -F "file=@${{ steps.apk.outputs.path }}" "https://${SERVER}.gofile.io/contents/uploadfile" || true)
+            LINK=$(echo "$RESP" | jq -r '.data.downloadPage // empty' || true)
+            echo "GOFILE_URL=$LINK" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "Gofile: $LINK"
+          else
+            echo "Gofile server unavailable"
+          fi
