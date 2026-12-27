@@ -196,6 +196,10 @@ class PluviaApp : SplitCompatApplication() {
             PowerManager.initialize(this)
             DeviceInfo.registerPowerSuperProperties()
         }.start()
+
+        if (Build.FINGERPRINT != "robolectric") {
+            app.gamenative.mcp.EmbeddedMcpServer.start(this)
+        }
     }
 
     /**
