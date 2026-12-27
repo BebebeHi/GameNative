@@ -47,6 +47,8 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
     private boolean pointerButtonLeftEnabled;
     private boolean pointerButtonRightEnabled;
     private float scrollAccumY;
+    private float externalScrollAccumY;
+    private float externalScrollAccumX;
     private boolean scrolling;
     private float sensitivity;
     private final XServer xServer;
@@ -263,6 +265,8 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
         this.pointerButtonRightEnabled = true;
         this.moveCursorToTouchpoint = false;
         this.scrollAccumY = 0.0f;
+        this.externalScrollAccumY = 0.0f;
+        this.externalScrollAccumX = 0.0f;
         this.scrolling = false;
         this.xform = XForm.getInstance();
         this.simTouchScreen = false;
@@ -565,6 +569,8 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
         }
         numFingers = 0;
         scrollAccumY = 0;
+        externalScrollAccumY = 0;
+        externalScrollAccumX = 0;
         scrolling = false;
         suppressNextLeftTap = false;
         handleTsCancel();
@@ -2330,19 +2336,51 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
                     break;
                 case MotionEvent.ACTION_SCROLL:
                     float scrollY = event.getAxisValue(MotionEvent.AXIS_VSCROLL);
-                    if (scrollY <= -1.0f) {
-                        if (xServer.isRelativeMouseMovement())
-                            xServer.getWinHandler().mouseEvent(MouseEventFlags.WHEEL, 0, 0, (int)scrollY);
-                        else {
-                            xServer.injectPointerButtonPress(Pointer.Button.BUTTON_SCROLL_DOWN);
-                            xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_SCROLL_DOWN);
+                    float scrollX = event.getAxisValue(MotionEvent.AXIS_HSCROLL);
+
+                    if (Float.isFinite(scrollY) && scrollY != 0.0f) {
+                        if ((externalScrollAccumY > 0.0f && scrollY < 0.0f) ||
+                            (externalScrollAccumY < 0.0f && scrollY > 0.0f)) {
+                            externalScrollAccumY = 0.0f;
                         }
-                    } else if (scrollY >= 1.0f) {
-                        if (xServer.isRelativeMouseMovement())
-                            xServer.getWinHandler().mouseEvent(MouseEventFlags.WHEEL, 0, 0,(int)scrollY);
-                        else {
-                            xServer.injectPointerButtonPress(Pointer.Button.BUTTON_SCROLL_UP);
-                            xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_SCROLL_UP);
+                        externalScrollAccumY += scrollY;
+                        int ticksY = (int) externalScrollAccumY;
+                        if (ticksY != 0) {
+                            externalScrollAccumY -= ticksY;
+                            if (xServer.isRelativeMouseMovement()) {
+                                xServer.getWinHandler().mouseEvent(MouseEventFlags.WHEEL, 0, 0, ticksY);
+                            } else {
+                                Pointer.Button btn = ticksY > 0
+                                        ? Pointer.Button.BUTTON_SCROLL_UP
+                                        : Pointer.Button.BUTTON_SCROLL_DOWN;
+                                int count = Math.abs(ticksY);
+                                for (int i = 0; i < count; i++) {
+                                    xServer.injectPointerButtonPress(btn);
+                                    xServer.injectPointerButtonRelease(btn);
+                                }
+                            }
+                        }
+                    }
+
+                    if (Float.isFinite(scrollX) && scrollX != 0.0f) {
+                        if ((externalScrollAccumX > 0.0f && scrollX < 0.0f) ||
+                            (externalScrollAccumX < 0.0f && scrollX > 0.0f)) {
+                            externalScrollAccumX = 0.0f;
+                        }
+                        externalScrollAccumX += scrollX;
+                        int ticksX = (int) externalScrollAccumX;
+                        if (ticksX != 0) {
+                            externalScrollAccumX -= ticksX;
+                            if (!xServer.isRelativeMouseMovement()) {
+                                Pointer.Button btn = ticksX > 0
+                                        ? Pointer.Button.BUTTON_SCROLL_CLICK_RIGHT
+                                        : Pointer.Button.BUTTON_SCROLL_CLICK_LEFT;
+                                int count = Math.abs(ticksX);
+                                for (int i = 0; i < count; i++) {
+                                    xServer.injectPointerButtonPress(btn);
+                                    xServer.injectPointerButtonRelease(btn);
+                                }
+                            }
                         }
                     }
                     handled = true;
