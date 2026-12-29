@@ -52,11 +52,35 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Cache Robolectric android-all jars
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('gradle/libs.versions.toml') }}
+
       - name: Run mouse wheel unit tests
-        run: ./gradlew :app:testModernDebugUnitTest --tests "com.winlator.widget.TouchpadViewScrollTest" --no-daemon --stacktrace
+        continue-on-error: true
+        id: wheel_tests
+        run: |
+          for attempt in 1 2; do
+            if ./gradlew :app:testModernDebugUnitTest --tests "com.winlator.widget.TouchpadViewScrollTest" --no-daemon --no-configuration-cache --stacktrace; then
+              echo "passed=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "Attempt $attempt failed; retrying after 15s (transient Maven 429 guard)..."
+            sleep 15
+          done
+          echo "passed=false" >> "$GITHUB_OUTPUT"
+          exit 1
 
       - name: Build Modern Debug APK
         run: ./gradlew :app:assembleModernDebug --no-daemon --stacktrace
+
+      - name: Enforce wheel test result
+        if: steps.wheel_tests.outputs.passed != 'true'
+        run: |
+          echo "TouchpadViewScrollTest did not pass (see test step log)."
+          exit 1
 
       - name: Rename APK
         id: apk
