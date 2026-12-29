@@ -3,14 +3,12 @@ package com.winlator.widget
 import android.view.InputDevice
 import android.view.MotionEvent
 import androidx.test.core.app.ApplicationProvider
-import com.winlator.winhandler.MouseEventFlags
-import com.winlator.winhandler.WinHandler
 import com.winlator.xserver.Pointer
 import com.winlator.xserver.XServer
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
-import io.mockk.verifySequence
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -18,6 +16,16 @@ import org.robolectric.RobolectricTestRunner
 
 @RunWith(RobolectricTestRunner::class)
 class TouchpadViewScrollTest {
+    private class RecordingTouchpadView(
+        xServer: XServer,
+    ) : TouchpadView(ApplicationProvider.getApplicationContext(), xServer, true) {
+        val wheelTicks = mutableListOf<Int>()
+
+        override fun sendRelativeWheelTick(stepY: Int) {
+            wheelTicks.add(stepY)
+        }
+    }
+
     private fun scrollEvent(
         vscroll: Float,
         hscroll: Float = 0f,
@@ -58,20 +66,18 @@ class TouchpadViewScrollTest {
     private fun createView(
         relativeMouse: Boolean,
         withInputSink: Boolean = false,
-    ): Triple<TouchpadView, XServer, WinHandler> {
-        val winHandler = mockk<WinHandler>(relaxed = true)
+    ): Pair<RecordingTouchpadView, XServer> {
         val sink = if (withInputSink) mockk<XServer.InputEventSink>(relaxed = true) else null
         val xServer = mockk<XServer>(relaxed = true)
         every { xServer.isRelativeMouseMovement() } returns relativeMouse
-        every { xServer.getWinHandler() } returns winHandler
         every { xServer.getInputEventSink() } returns sink
-        val view = TouchpadView(ApplicationProvider.getApplicationContext(), xServer, true)
-        return Triple(view, xServer, winHandler)
+        val view = RecordingTouchpadView(xServer)
+        return view to xServer
     }
 
     @Test
     fun `relative mouse scroll emits one wheel event per tick`() {
-        val (view, _, winHandler) = createView(relativeMouse = true)
+        val (view, _) = createView(relativeMouse = true)
         val ev = scrollEvent(vscroll = 3.0f)
         try {
             assertTrue(view.onExternalMouseEvent(ev))
@@ -79,13 +85,12 @@ class TouchpadViewScrollTest {
             ev.recycle()
         }
 
-        verify(exactly = 3) { winHandler.mouseEvent(MouseEventFlags.WHEEL, 0, 0, 1) }
-        verify(exactly = 0) { winHandler.mouseEvent(MouseEventFlags.WHEEL, 0, 0, 3) }
+        assertEquals(listOf(1, 1, 1), view.wheelTicks)
     }
 
     @Test
     fun `negative multi-tick relative scroll emits individual minus-one ticks`() {
-        val (view, _, winHandler) = createView(relativeMouse = true)
+        val (view, _) = createView(relativeMouse = true)
         val ev = scrollEvent(vscroll = -2.7f)
         try {
             assertTrue(view.onExternalMouseEvent(ev))
@@ -93,13 +98,12 @@ class TouchpadViewScrollTest {
             ev.recycle()
         }
 
-        verify(exactly = 2) { winHandler.mouseEvent(MouseEventFlags.WHEEL, 0, 0, -1) }
-        verify(exactly = 0) { winHandler.mouseEvent(MouseEventFlags.WHEEL, 0, 0, -2) }
+        assertEquals(listOf(-1, -1), view.wheelTicks)
     }
 
     @Test
     fun `batched scroll history samples are processed in order before current sample`() {
-        val (view, _, winHandler) = createView(relativeMouse = true)
+        val (view, _) = createView(relativeMouse = true)
         val batch = scrollEvent(vscroll = 0.6f, eventTime = 100L)
         val sample2 = MotionEvent.PointerCoords().apply {
             x = 10f
@@ -120,15 +124,12 @@ class TouchpadViewScrollTest {
         }
 
         // Samples: +0.6 (rem +0.6), +0.6 (emits +1, rem +0.2), -1.4 (resets rem, emits -1, rem -0.4)
-        verifySequence {
-            winHandler.mouseEvent(MouseEventFlags.WHEEL, 0, 0, 1)
-            winHandler.mouseEvent(MouseEventFlags.WHEEL, 0, 0, -1)
-        }
+        assertEquals(listOf(1, -1), view.wheelTicks)
     }
 
     @Test
     fun `gamescope input sink receives per-tick scroll buttons even in relative mode`() {
-        val (view, xServer, winHandler) = createView(relativeMouse = true, withInputSink = true)
+        val (view, xServer) = createView(relativeMouse = true, withInputSink = true)
         val ev = scrollEvent(vscroll = -2.0f, hscroll = 2.0f)
         try {
             assertTrue(view.onExternalMouseEvent(ev))
@@ -136,7 +137,7 @@ class TouchpadViewScrollTest {
             ev.recycle()
         }
 
-        verify(exactly = 0) { winHandler.mouseEvent(MouseEventFlags.WHEEL, any(), any(), any()) }
+        assertEquals(emptyList<Int>(), view.wheelTicks)
         verify(exactly = 2) { xServer.injectPointerButtonPress(Pointer.Button.BUTTON_SCROLL_DOWN) }
         verify(exactly = 2) { xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_SCROLL_DOWN) }
         verify(exactly = 2) { xServer.injectPointerButtonPress(Pointer.Button.BUTTON_SCROLL_CLICK_RIGHT) }
@@ -145,7 +146,7 @@ class TouchpadViewScrollTest {
 
     @Test
     fun `uncaptured external mouse scroll is forwarded via onGenericMotionEvent`() {
-        val (view, xServer, _) = createView(relativeMouse = false)
+        val (view, xServer) = createView(relativeMouse = false)
         val ev = scrollEvent(vscroll = 1.0f)
         try {
             assertTrue(view.onGenericMotionEvent(ev))
@@ -159,7 +160,7 @@ class TouchpadViewScrollTest {
 
     @Test
     fun `fractional scroll accumulates and resets on sign reversal`() {
-        val (view, _, winHandler) = createView(relativeMouse = true)
+        val (view, _) = createView(relativeMouse = true)
         val e1 = scrollEvent(vscroll = 0.6f, eventTime = 100L)
         val e2 = scrollEvent(vscroll = -0.7f, eventTime = 110L)
         val e3 = scrollEvent(vscroll = -0.5f, eventTime = 120L)
@@ -173,7 +174,6 @@ class TouchpadViewScrollTest {
             e3.recycle()
         }
 
-        verify(exactly = 0) { winHandler.mouseEvent(MouseEventFlags.WHEEL, 0, 0, 1) }
-        verify(exactly = 1) { winHandler.mouseEvent(MouseEventFlags.WHEEL, 0, 0, -1) }
+        assertEquals(listOf(-1), view.wheelTicks)
     }
 }

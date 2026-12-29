@@ -2363,6 +2363,10 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
         return handled;
     }
 
+    void sendRelativeWheelTick(int stepY) {
+        xServer.getWinHandler().mouseEvent(MouseEventFlags.WHEEL, 0, 0, stepY);
+    }
+
     private void dispatchExternalScrollSample(float scrollY, float scrollX) {
         boolean useWinHandlerWheel = xServer.isRelativeMouseMovement() && xServer.getInputEventSink() == null;
 
@@ -2379,7 +2383,7 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
                 if (useWinHandlerWheel) {
                     int stepY = ticksY > 0 ? 1 : -1;
                     for (int i = 0; i < count; i++) {
-                        xServer.getWinHandler().mouseEvent(MouseEventFlags.WHEEL, 0, 0, stepY);
+                        sendRelativeWheelTick(stepY);
                     }
                 } else {
                     Pointer.Button btn = ticksY > 0
